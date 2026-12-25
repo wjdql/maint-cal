@@ -1130,6 +1130,15 @@ button.badge.fbtn::after{content:"›"; font-weight:900; opacity:.75;}
     tabSel.innerHTML = html;
   }
 
+  // 내 팀(empDept)에 맞는 표시 범위(state.dept): 빈칸·ALL이면 전체('ALL'), 팀이면 그 팀
+  function scopeFromEmpDept(v){
+    var d = state.data;
+    var raw = String(v == null ? '' : v).trim();
+    if(!raw || raw === 'ALL') return 'ALL';
+    if(!d || (d.depts || []).indexOf(raw) < 0) return 'ALL';
+    return raw;
+  }
+
   function renderEmpSel(){
     var d = state.data;
     if(!d) return;
@@ -1140,6 +1149,8 @@ button.badge.fbtn::after{content:"›"; font-weight:900; opacity:.75;}
     if(!state.empDept && my && my.dept){
       state.empDept = my.dept;
     }
+    // 내 팀을 고르거나 저장된 pref.empDept가 복원되면 달력·요약·명단 범위(state.dept)도 같이 맞춘다.
+    state.dept = scopeFromEmpDept(state.empDept);
     var counts = {};
     d.staff.forEach(function(s){ counts[s.dept] = (counts[s.dept] || 0) + 1; });
     var edHtml = '<option value=""' + (state.empDept ? '' : ' selected') + '>팀 선택</option>';
@@ -1523,7 +1534,12 @@ button.badge.fbtn::after{content:"›"; font-weight:900; opacity:.75;}
     function applyPickedFilter(nextFilter){
       var same = state.pickedFilter && nextFilter && JSON.stringify(state.pickedFilter) === JSON.stringify(nextFilter);
       state.pickedFilter = same ? null : nextFilter;
+      // 부서 행을 누르면 그 부서를 임시 범위(state.dept)로 바꾸고, 다시 누르거나 해제하면 내 팀 범위(없으면 전체)로 돌린다.
+      if(nextFilter && nextFilter.type === 'dept'){
+        state.dept = state.pickedFilter ? nextFilter.dept : scopeFromEmpDept(state.empDept);
+      }
       if(state.pickedFilter) state.openRoster = true;
+      renderCal();
       renderDetail();
       if(state.pickedFilter){
         var rSec = document.getElementById('secRoster');
@@ -1596,6 +1612,9 @@ button.badge.fbtn::after{content:"›"; font-weight:900; opacity:.75;}
       clearBtn.addEventListener('click', function(ev){
         ev.stopPropagation();
         state.pickedFilter = null;
+        // 부서 행으로 임시로 바꾼 범위를 해제하면 내 팀 기준으로 돌아간다(내 팀이 빈칸·ALL이면 전체 보기).
+        state.dept = scopeFromEmpDept(state.empDept);
+        renderCal();
         renderDetail();
       });
     }
@@ -1942,6 +1961,8 @@ button.badge.fbtn::after{content:"›"; font-weight:900; opacity:.75;}
   empDeptSel.addEventListener('change', function(){
     state.empDept = empDeptSel.value;
     try{ localStorage.setItem('pref.empDept', state.empDept); }catch(e){}
+    state.dept = scopeFromEmpDept(state.empDept);
+    state.pickedFilter = null;
     var d = state.data;
     if(d){
       var list = state.empDept === 'ALL'
