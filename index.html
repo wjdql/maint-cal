@@ -842,9 +842,9 @@ button.badge.fbtn::after{content:"›"; font-weight:900; opacity:.75;}
   var state = {
     data: null,
     tabs: [],
-    empId: lsGet('pref.emp') || null,
-    empName: lsGet('pref.empname') || '여원준',
-    empDept: lsGet('pref.empDept') || null,
+    empId: lsGet('pref.emp') || '',
+    empName: lsGet('pref.empname') || '',
+    empDept: lsGet('pref.empDept') || '',
     dept: lsGet('pref.dept') || 'ALL',
     pickedFilter: null,
     rosterMode: 'all',
@@ -857,7 +857,6 @@ button.badge.fbtn::after{content:"›"; font-weight:900; opacity:.75;}
     fetchedAt: null,
     lastLoad: 0
   };
-  if(!state.empName) state.empName = '여원준';
 
   var grid = document.getElementById('grid');
   var detail = document.getElementById('detail');
@@ -903,14 +902,14 @@ button.badge.fbtn::after{content:"›"; font-weight:900; opacity:.75;}
   function myEmpObj(){
     var d = state.data;
     if(!d) return null;
+    if(!state.empId && !state.empName) return null;
     var s = d.staff;
     var m = null;
-    for(var i=0;i<s.length;i++){ if(s[i].id === state.empId){ m = s[i]; break; } }
+    if(state.empId){
+      for(var i=0;i<s.length;i++){ if(s[i].id === state.empId){ m = s[i]; break; } }
+    }
     if(!m && state.empName){
       for(var j=0;j<s.length;j++){ if(s[j].name === state.empName){ m = s[j]; break; } }
-    }
-    if(!m){
-      for(var k=0;k<s.length;k++){ if(s[k].name === '여원준'){ m = s[k]; break; } }
     }
     if(m){
       state.empId = m.id;
@@ -962,25 +961,41 @@ button.badge.fbtn::after{content:"›"; font-weight:900; opacity:.75;}
     var d = state.data;
     if(!d) return;
     var my = myEmpObj();
-    if(!state.empDept || (state.empDept !== 'ALL' && (d.depts || []).indexOf(state.empDept) < 0)){
-      state.empDept = my ? my.dept : 'ALL';
+    if(state.empDept && state.empDept !== 'ALL' && (d.depts || []).indexOf(state.empDept) < 0){
+      state.empDept = '';
+    }
+    if(!state.empDept && my && my.dept){
+      state.empDept = my.dept;
     }
     var counts = {};
     d.staff.forEach(function(s){ counts[s.dept] = (counts[s.dept] || 0) + 1; });
-    var edHtml = '<option value="ALL"' + (state.empDept === 'ALL' ? ' selected' : '') + '>전체 (' + d.staff.length + '명)</option>';
+    var edHtml = '<option value=""' + (state.empDept ? '' : ' selected') + '>팀 선택</option>';
+    edHtml += '<option value="ALL"' + (state.empDept === 'ALL' ? ' selected' : '') + '>전체 (' + d.staff.length + '명)</option>';
     (d.depts || []).forEach(function(dep){
       edHtml += '<option value="' + esc(dep) + '"' + (state.empDept === dep ? ' selected' : '') + '>' + esc(dep) + ' (' + (counts[dep] || 0) + '명)</option>';
     });
     empDeptSel.innerHTML = edHtml;
+    empDeptSel.value = state.empDept || '';
 
-    var list = state.empDept === 'ALL' ? d.staff : d.staff.filter(function(s){ return s.dept === state.empDept; });
-    var byDept = {};
-    list.forEach(function(s){
-      if(!byDept[s.dept]) byDept[s.dept] = [];
-      byDept[s.dept].push(s);
-    });
-    var html = '';
+    var list = [];
     if(state.empDept === 'ALL'){
+      list = d.staff;
+    } else if(state.empDept){
+      list = d.staff.filter(function(s){ return s.dept === state.empDept; });
+    }
+    var hasSel = false;
+    if(state.empId){
+      for(var hi = 0; hi < list.length; hi++){
+        if(list[hi].id === state.empId){ hasSel = true; break; }
+      }
+    }
+    var html = '<option value=""' + (hasSel ? '' : ' selected') + '>이름 선택</option>';
+    if(state.empDept === 'ALL'){
+      var byDept = {};
+      list.forEach(function(s){
+        if(!byDept[s.dept]) byDept[s.dept] = [];
+        byDept[s.dept].push(s);
+      });
       (d.depts || []).forEach(function(dep){
         var arr = byDept[dep];
         if(!arr || !arr.length) return;
@@ -990,24 +1005,13 @@ button.badge.fbtn::after{content:"›"; font-weight:900; opacity:.75;}
         });
         html += '</optgroup>';
       });
-    } else {
+    } else if(state.empDept){
       list.forEach(function(s){
         html += '<option value="' + esc(s.id) + '"' + (s.id === state.empId ? ' selected' : '') + '>' + esc(s.name) + ' · ' + esc(s.rank) + '</option>';
       });
     }
     empSel.innerHTML = html;
-    if(state.empId && list.some(function(s){ return s.id === state.empId; })){
-      empSel.value = state.empId;
-    } else if(state.empName && list.some(function(s){ return s.name === state.empName; })){
-      for(var mi = 0; mi < list.length; mi++){
-        if(list[mi].name === state.empName){ state.empId = list[mi].id; break; }
-      }
-      empSel.value = state.empId;
-    } else if(list.length){
-      state.empId = list[0].id;
-      state.empName = list[0].name;
-      empSel.value = state.empId;
-    }
+    empSel.value = hasSel ? state.empId : '';
   }
 
   function renderCal(){
@@ -1766,13 +1770,19 @@ button.badge.fbtn::after{content:"›"; font-weight:900; opacity:.75;}
     try{ localStorage.setItem('pref.empDept', state.empDept); }catch(e){}
     var d = state.data;
     if(d){
-      var list = state.empDept === 'ALL' ? d.staff : d.staff.filter(function(s){ return s.dept === state.empDept; });
-      if(list.length && !list.some(function(s){ return s.id === state.empId; })){
-        state.empId = list[0].id;
-        state.empName = list[0].name;
+      var list = state.empDept === 'ALL'
+        ? d.staff
+        : (state.empDept ? d.staff.filter(function(s){ return s.dept === state.empDept; }) : []);
+      var inList = false;
+      for(var i=0;i<list.length;i++){
+        if(list[i].id === state.empId){ inList = true; break; }
+      }
+      if(!inList){
+        state.empId = '';
+        state.empName = '';
         try{
-          localStorage.setItem('pref.emp', state.empId);
-          localStorage.setItem('pref.empname', state.empName || '');
+          localStorage.removeItem('pref.emp');
+          localStorage.removeItem('pref.empname');
         }catch(e){}
       }
     }
@@ -1782,16 +1792,23 @@ button.badge.fbtn::after{content:"›"; font-weight:900; opacity:.75;}
   });
 
   empSel.addEventListener('change', function(){
-    state.empId = empSel.value;
+    state.empId = empSel.value || '';
+    state.empName = '';
     var d = state.data;
-    if(d){
+    if(d && state.empId){
       for(var i=0;i<d.staff.length;i++){
         if(d.staff[i].id === state.empId){ state.empName = d.staff[i].name; break; }
       }
     }
     try{
-      localStorage.setItem('pref.emp', state.empId);
-      localStorage.setItem('pref.empname', state.empName || '');
+      if(state.empId){
+        localStorage.setItem('pref.emp', state.empId);
+        localStorage.setItem('pref.empname', state.empName || '');
+        if(state.empDept) localStorage.setItem('pref.empDept', state.empDept);
+      } else {
+        localStorage.removeItem('pref.emp');
+        localStorage.removeItem('pref.empname');
+      }
     }catch(e){}
     renderCal();
     renderDetail();
