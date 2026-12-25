@@ -398,6 +398,20 @@ button.badge.fbtn::after{content:"›"; font-weight:900; opacity:.75;}
   var SHEET_ID = '1kGIDstib5gGpef3Kc58J8hhebg7uWCNZ4h19vhVjiug';
   var GVIZ_URL = 'https://docs.google.com/spreadsheets/d/' + SHEET_ID + '/gviz/tq';
 
+  // 김포1반 전용 시트(김포정비 1파트): 26년 12월·27년 01월 근무스케줄과 탑승초안.
+  // 이 달들의 김포1반 인원·근무코드와 탑승 정보만 이 시트에서 읽어 기존 시트에 합친다.
+  var GMP1_SHEET_ID = '1TZVwWosZTmEpMNwI2fARfV70pJZM2r4SSHKCx21legE';
+  var GMP1_GVIZ_URL = 'https://docs.google.com/spreadsheets/d/' + GMP1_SHEET_ID + '/gviz/tq';
+  var GMP1_DEPT = '김포1반';
+  var GMP1_TABS = {
+    '2026-12': { name:'김포1반 DEC', gid:'374202327',  flightName:'12월탑승초안', flightGid:'310200773' },
+    '2027-01': { name:'김포1반 JAN', gid:'148691014',  flightName:'1월탑승초안',  flightGid:'1460387028' }
+  };
+  function gmp1TabFor(year, month){
+    if(!year || !month) return null;
+    return GMP1_TABS[year + '-' + pad2(month)] || null;
+  }
+
   // 시트의 월별 근무스케줄 탭과 탑승표(노선별·일자별) 탭 (htmlview 탭 목록의 gid).
   var TABS = [
     { gid:'569795614',  name:'26년 12월 근무스케줄 (MST)',   year:2026, month:12, kind:'schedule' },
@@ -444,7 +458,7 @@ button.badge.fbtn::after{content:"›"; font-weight:900; opacity:.75;}
 
   // JSONP: <script src=".../gviz/tq?tqx=out:json;responseHandler:<cb>&gid=<gid>">
   var jsonpSeq = 0;
-  function jsonpGviz(gid){
+  function jsonpGviz(gid, gvizUrl){
     return new Promise(function(resolve, reject){
       var cb = '__gviz_cb_' + (++jsonpSeq) + '_' + (Date.now() % 1000000);
       var script = document.createElement('script');
@@ -472,7 +486,7 @@ button.badge.fbtn::after{content:"›"; font-weight:900; opacity:.75;}
       };
       script.onerror = function(){ finish(new Error('시트에 연결하지 못했습니다.')); };
       script.async = true;
-      script.src = GVIZ_URL + '?tqx=' + encodeURIComponent('out:json;responseHandler:' + cb)
+      script.src = (gvizUrl || GVIZ_URL) + '?tqx=' + encodeURIComponent('out:json;responseHandler:' + cb)
         + '&gid=' + encodeURIComponent(gid) + '&_=' + Date.now();
       timer = setTimeout(function(){ finish(new Error('시트 응답 시간이 길어 끊었습니다.')); }, 20000);
       (document.head || document.documentElement).appendChild(script);
@@ -606,12 +620,108 @@ button.badge.fbtn::after{content:"›"; font-weight:900; opacity:.75;}
     return { sheetTitle:sheetTitle, updated:updated, year:year, month:month, depts:depts, staff:staff };
   }
 
+  // 김포1반 시트(구분 | 번호 | CC(M+N) | 성명 | 1..31) gviz table -> { part:[...], staff:[...] }
+  // 구분 열 값(예: 'GMP_1 파트 (AUTH 8)')은 괄호 주석을 떼고 jo(파트)로 살린다.
+  function parseGmp1ScheduleTable(table){
+    var rows = (table && table.rows) || [];
+    var nameIdx = -1, ccIdx = -1, partIdx = -1, dayStart = -1, hdr = -1, r, i, k;
+    for(r = 0; r < rows.length && r < 10; r++){
+      var hc = (rows[r] && rows[r].c) || [];
+      var foundName = -1;
+      for(i = 0; i < hc.length; i++){
+        var ht = cleanText(gvText(hc[i])).replace(/\s+/g, '');
+        if(ht === '성명'){ foundName = i; break; }
+      }
+      if(foundName < 0) continue;
+      hdr = r; nameIdx = foundName;
+      for(i = 0; i < hc.length; i++){
+        var flat = cleanText(gvText(hc[i])).replace(/\s+/g, ' ');
+        if(partIdx < 0 && flat === '구분') partIdx = i;
+        if(ccIdx < 0 && flat.toUpperCase().indexOf('CC') === 0) ccIdx = i;
+      }
+      if(dayStart < 0){
+        for(i = nameIdx + 1; i < hc.length; i++){
+          if(cleanText(gvText(hc[i])) === '1'){ dayStart = i; break; }
+        }
+      }
+      break;
+    }
+    if(hdr < 0 || nameIdx < 0 || dayStart < 0) return { part:[], staff:[] };
+    if(ccIdx < 0) ccIdx = nameIdx - 1;
+
+    var parts = [], partRaw = '', staff = [];
+    for(r = hdr + 1; r < rows.length; r++){
+      var cells = (rows[r] && rows[r].c) || [];
+      var nm = cleanName(gvText(cells[nameIdx]));
+      if(!nm) continue;
+      // AUTH / MECH / TOTAL 합계행과 요일행은 직원이 아니다.
+      if(/^(AUTH|MECH|TOTAL|구분)$/i.test(nm) || nm.indexOf('합계') >= 0) continue;
+      if(/^(MON|TUE|WED|THU|FRI|SAT|SUN)$/i.test(nm)) continue;
+      if(partIdx >= 0 && partIdx < cells.length){
+        var pr = cleanText(gvText(cells[partIdx])).replace(/\s+/g, ' ');
+        if(pr){
+          partRaw = pr;
+          if(parts.indexOf(pr) < 0) parts.push(pr);
+        }
+      }
+      var partName = partRaw.replace(/\s*\([^)]*\)\s*$/, '').replace(/\s+/g, ' ').replace(/^\s+|\s+$/g, '') || partRaw;
+      var days = [];
+      for(k = 0; k < 31; k++) days.push(cleanDay(gvText(cells[dayStart + k])));
+      staff.push({
+        id:'', name:nm, rank:'', dept:GMP1_DEPT, jo:partName,
+        part:partRaw, cc:(ccIdx >= 0 && ccIdx < cells.length ? cleanText(gvText(cells[ccIdx])) : ''),
+        days:days
+      });
+    }
+    return { part:parts, staff:staff };
+  }
+
+  // 기존 정비본부 시트의 김포1반 자리에 새 김포1반 명단을 끼워 넣는다.
+  // 사번·직급은 새 시트에 없으므로 기존 시트의 같은 이름에서 가져오고,
+  // 없으면(예: 1월 신규 고주환) '김포1반:이름' ID 를 만든다.
+  function mergeGmp1Staff(oldStaff, oldDepts, gmp1){
+    var i, j;
+    var hasSection = false;
+    for(i = 0; i < oldStaff.length; i++){ if(oldStaff[i].dept === GMP1_DEPT){ hasSection = true; break; } }
+    if(!hasSection) return null; // 이 탭에는 김포1반이 없다(예: 공장정비파트) -> 손대지 않는다.
+
+    var oldGmp = {}, anyByName = {}, usedIds = {};
+    for(i = 0; i < oldStaff.length; i++){
+      var os = oldStaff[i], on = cleanName(os.name);
+      if(os.dept === GMP1_DEPT && !oldGmp[on]) oldGmp[on] = os;
+      if(!anyByName[on]) anyByName[on] = os;
+      if(os.dept !== GMP1_DEPT) usedIds[os.id] = true;
+    }
+    var list = [];
+    for(i = 0; i < gmp1.staff.length; i++){
+      var g = gmp1.staff[i], om = oldGmp[g.name], an = anyByName[g.name];
+      var id = om ? om.id : ('김포1반:' + g.name);
+      if(usedIds[id]) id = id + ':' + (i + 1);
+      usedIds[id] = true;
+      list.push({
+        id:id, name:g.name, rank:(om && om.rank) || (an && an.rank) || '', dept:GMP1_DEPT,
+        jo:g.jo, cc:g.cc, days:g.days
+      });
+    }
+    var out = [], inserted = false;
+    for(i = 0; i < oldStaff.length; i++){
+      if(oldStaff[i].dept === GMP1_DEPT){
+        if(!inserted){ for(j = 0; j < list.length; j++) out.push(list[j]); inserted = true; }
+        continue;
+      }
+      out.push(oldStaff[i]);
+    }
+    var depts = oldDepts ? oldDepts.slice() : [];
+    if(depts.indexOf(GMP1_DEPT) < 0) depts.push(GMP1_DEPT);
+    return { staff:out, depts:depts, count:list.length, part:gmp1.part };
+  }
+
   // 탑승표(일자별·노선별) gviz table -> { byDate, byPerson, byCode }
   var FLIGHT_COLS = {
     '운항구간':'route', '편수':'flight', '운항시간':'time', '탑승일자':'date',
     '지원팀':'team', '탑승자':'person', '반별':'group', '비고':'note', '지원편수':'legs'
   };
-  function parseFlightTable(table){
+  function parseFlightTable(table, forceColMap){
     var cols = (table && table.cols) || [];
     var rows = (table && table.rows) || [];
     var colMap = {}, i, j;
@@ -619,14 +729,24 @@ button.badge.fbtn::after{content:"›"; font-weight:900; opacity:.75;}
       var lab = cleanText(cols[i].label || '');
       if(FLIGHT_COLS[lab]) colMap[FLIGHT_COLS[lab]] = i;
     }
-    if(colMap.route === undefined || colMap.flight === undefined || colMap.time === undefined){
+    if(forceColMap){
+      // 김포1반 탑승초안처럼 열 라벨이 탭마다 달라도(제목이 운항구간 칸을 덮는 등) 같은 배치인 표.
+      colMap = forceColMap;
+    } else if(colMap.route === undefined || colMap.flight === undefined || colMap.time === undefined){
       // 열 라벨이 없으면 데이터 안의 머리글 행을 찾는다.
       var found = false;
       for(i = 0; i < rows.length && !found; i++){
         var rc = (rows[i] && rows[i].c) || [];
-        var joined = '';
-        for(j = 0; j < rc.length; j++) joined += ' ' + cleanText(gvText(rc[j]));
-        if(joined.indexOf('운항구간') >= 0 && joined.indexOf('편수') >= 0 && joined.indexOf('운항시간') >= 0){
+        // 머리글은 칸 하나가 정확히 "운항구간"·"편수"·"운항시간" 인 행만 찾는다.
+        // 오른쪽 메모 칸의 "편수 입력하면 운항구간 및 운항시간 자동입력" 같은 안내문에 걸리지 않게.
+        var hasRoute = false, hasFlight = false, hasTime = false;
+        for(j = 0; j < rc.length; j++){
+          var hv = cleanText(gvText(rc[j]));
+          if(hv === '운항구간') hasRoute = true;
+          else if(hv === '편수') hasFlight = true;
+          else if(hv === '운항시간') hasTime = true;
+        }
+        if(hasRoute && hasFlight && hasTime){
           colMap = {};
           for(j = 0; j < rc.length; j++){
             var v = cleanText(gvText(rc[j]));
@@ -637,7 +757,9 @@ button.badge.fbtn::after{content:"›"; font-weight:900; opacity:.75;}
         }
       }
     }
-    if(colMap.route === undefined || colMap.flight === undefined || colMap.time === undefined){
+    if(forceColMap){
+      // 이미 forceColMap 로 정했다.
+    } else if(colMap.route === undefined || colMap.flight === undefined || colMap.time === undefined){
       // 일자별 탭 기본 배치 (NO, 구분, 운항구간, 편수, 운항시간, 탑승일자, 지원팀, 탑승자, 반별, 비고, 지원편수)
       colMap = { route:2, flight:3, time:4, date:5, team:6, person:7, group:8, note:9, legs:10 };
     }
@@ -669,6 +791,14 @@ button.badge.fbtn::after{content:"›"; font-weight:900; opacity:.75;}
     }
     return { byDate:byDate, byPerson:byPerson, byCode:byCode };
   }
+
+  function parseGmp1FlightTable(table){
+    return parseFlightTable(table, GMP1_FLIGHT_COLS);
+  }
+
+  // 김포1반 탑승초안(12월탑승초안·1월탑승초안) 열 배치: B NO, C 운항구간, D 편수, E 운항시간,
+  // F 탑승일자, G 지원팀, H 탑승자, I 반별, J 비고. K 열의 긴 안내문은 비고가 아니므로 읽지 않는다.
+  var GMP1_FLIGHT_COLS = { route:2, flight:3, time:4, date:5, team:6, person:7, group:8, note:9 };
 
   function daysInMonth(year, month){
     if(!year || !month) return 31;
@@ -729,19 +859,78 @@ button.badge.fbtn::after{content:"›"; font-weight:900; opacity:.75;}
 
   var flightsCache = {};
   var flightsInflight = {};
+  function emptyFlights(){ return { byDate:{}, byPerson:{}, byCode:{} }; }
+  function isGmp1FlightGroup(group){ return /김포1반/.test(String(group == null ? '' : group)); }
+
+  // 기존 시트의 탑승표에서 김포1반(반별에 '김포1반') 항목을 덜어낸다.
+  // 김포1반 탑승은 새 김포1반 시트의 탑승초안이 기준이다.
+  function stripGmp1Flights(f){
+    var out = emptyFlights(), k, i, arr;
+    if(!f) return out;
+    for(k in f.byDate){
+      if(!Object.prototype.hasOwnProperty.call(f.byDate, k)) continue;
+      arr = f.byDate[k] || [];
+      var keep = [];
+      for(i = 0; i < arr.length; i++){ if(!isGmp1FlightGroup(arr[i].group)) keep.push(arr[i]); }
+      if(keep.length) out.byDate[k] = keep;
+    }
+    for(k in f.byPerson){
+      if(!Object.prototype.hasOwnProperty.call(f.byPerson, k)) continue;
+      if(!isGmp1FlightGroup(f.byPerson[k].group)) out.byPerson[k] = f.byPerson[k];
+    }
+    for(k in f.byCode){
+      if(Object.prototype.hasOwnProperty.call(f.byCode, k)) out.byCode[k] = f.byCode[k];
+    }
+    return out;
+  }
+
+  // 기존 시트 byDate/byPerson/byCode 에 김포1반 탑승초안을 합친다(같은 사람·편수는 새 표로 대체).
+  function mergeFlights(base, extra){
+    if(!extra) return base || emptyFlights();
+    var m = stripGmp1Flights(base), k, i, j, arr, it;
+    for(k in extra.byCode){
+      if(Object.prototype.hasOwnProperty.call(extra.byCode, k)) m.byCode[k] = extra.byCode[k];
+    }
+    for(k in extra.byPerson){
+      if(Object.prototype.hasOwnProperty.call(extra.byPerson, k)) m.byPerson[k] = extra.byPerson[k];
+    }
+    for(k in extra.byDate){
+      if(!Object.prototype.hasOwnProperty.call(extra.byDate, k)) continue;
+      arr = (m.byDate[k] || []).slice();
+      for(i = 0; i < extra.byDate[k].length; i++){
+        it = extra.byDate[k][i];
+        var rep = -1;
+        for(j = 0; j < arr.length; j++){
+          if(arr[j].person === it.person && arr[j].flight === it.flight){ rep = j; break; }
+        }
+        if(rep >= 0) arr[rep] = it; else arr.push(it);
+      }
+      m.byDate[k] = arr;
+    }
+    return m;
+  }
+
   function loadFlights(year, month, force){
     var tab = pickFlightTab(year, month);
-    if(!tab) return Promise.resolve({ byDate:{}, byPerson:{}, byCode:{} });
-    if(!force && flightsCache[tab.gid]) return Promise.resolve(flightsCache[tab.gid]);
-    if(!force && flightsInflight[tab.gid]) return flightsInflight[tab.gid];
-    var p = jsonpGviz(tab.gid).then(function(table){
-      var f = parseFlightTable(table);
-      flightsCache[tab.gid] = f;
+    var g1 = gmp1TabFor(year, month);
+    if(!tab && !g1) return Promise.resolve(emptyFlights());
+    var key = (tab ? tab.gid : '-') + '|' + (g1 ? g1.flightGid : '-');
+    if(!force && flightsCache[key]) return Promise.resolve(flightsCache[key]);
+    if(!force && flightsInflight[key]) return flightsInflight[key];
+    var pOld = tab
+      ? jsonpGviz(tab.gid).then(function(table){ return parseFlightTable(table); }).catch(function(){ return emptyFlights(); })
+      : Promise.resolve(emptyFlights());
+    var pNew = g1
+      ? jsonpGviz(g1.flightGid, GMP1_GVIZ_URL).then(function(table){ return parseGmp1FlightTable(table); }).catch(function(){ return null; })
+      : Promise.resolve(null);
+    var p = Promise.all([pOld, pNew]).then(function(res){
+      var f = mergeFlights(res[0], res[1]);
+      flightsCache[key] = f;
       return f;
     }).catch(function(){
-      return flightsCache[tab.gid] || { byDate:{}, byPerson:{}, byCode:{} };
+      return flightsCache[key] || emptyFlights();
     });
-    flightsInflight[tab.gid] = p;
+    flightsInflight[key] = p;
     return p;
   }
 
@@ -1714,26 +1903,36 @@ button.badge.fbtn::after{content:"›"; font-weight:900; opacity:.75;}
       var tab = findTabByGid(gid);
       var year = parsed.year || (tab ? tab.year : null);
       var month = parsed.month || (tab ? tab.month : null);
-      var data = {
-        ok: true,
-        gid: gid,
-        name: tab ? tab.name : '',
-        sheetTitle: parsed.sheetTitle,
-        updated: parsed.updated,
-        year: year,
-        month: month,
-        daysInMonth: daysInMonth(year, month),
-        firstWeekday: firstWeekday(year, month),
-        tabs: SCHEDULE_TABS,
-        depts: parsed.depts,
-        staff: parsed.staff,
-        flights: null,
-        fetchedAt: Date.now()
-      };
-      return loadFlights(year, month, !!opts.refresh).then(function(flights){
+      // 26년 12월·27년 01월 탭이면 새 김포1반 시트(DEC/JAN)의 명단으로 김포1반 자리를 바꾼다.
+      var g1 = gmp1TabFor(year, month);
+      var g1p = g1
+        ? jsonpGviz(g1.gid, GMP1_GVIZ_URL).then(function(gt){ return parseGmp1ScheduleTable(gt); }).catch(function(){ return null; })
+        : Promise.resolve(null);
+      return g1p.then(function(gm){
         if(seq !== loadSeq) return null;
-        data.flights = flights;
-        return data;
+        var merged = (gm && gm.staff.length) ? mergeGmp1Staff(parsed.staff, parsed.depts, gm) : null;
+        var data = {
+          ok: true,
+          gid: gid,
+          name: tab ? tab.name : '',
+          sheetTitle: parsed.sheetTitle,
+          updated: parsed.updated,
+          year: year,
+          month: month,
+          daysInMonth: daysInMonth(year, month),
+          firstWeekday: firstWeekday(year, month),
+          tabs: SCHEDULE_TABS,
+          depts: merged ? merged.depts : parsed.depts,
+          staff: merged ? merged.staff : parsed.staff,
+          gmp1: merged ? { name: g1.name, part: merged.part, count: merged.count } : null,
+          flights: null,
+          fetchedAt: Date.now()
+        };
+        return loadFlights(year, month, !!opts.refresh).then(function(flights){
+          if(seq !== loadSeq) return null;
+          data.flights = flights;
+          return data;
+        });
       });
     }).then(function(data){
       if(seq !== loadSeq || !data) return;
