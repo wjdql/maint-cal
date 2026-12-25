@@ -79,6 +79,10 @@ h1{margin:0; font-size:20px; line-height:1.2; letter-spacing:-.02em; font-weight
 }
 .selwrap select:active{opacity:.75}
 .selwrap .chev{position:absolute; right:9px; top:50%; transform:translateY(-50%); width:18px; height:18px; color:var(--quiet); pointer-events:none;}
+@media (max-width: 380px){
+  .selwrap select{font-size:13px; padding:0 28px 0 10px;}
+  .selwrap .chev{right:6px; width:16px; height:16px;}
+}
 
 /* layout */
 .layout{display:flex; flex-direction:column; gap:12px; min-width:0;}
@@ -330,7 +334,7 @@ button.badge.fbtn::after{content:"›"; font-weight:900; opacity:.75;}
   </header>
 
   <div class="controls">
-    <label class="field">
+    <label class="field full">
       <span class="flabel">월</span>
       <div class="selwrap">
         <select id="tabSel" aria-label="근무 월 선택"></select>
@@ -338,20 +342,13 @@ button.badge.fbtn::after{content:"›"; font-weight:900; opacity:.75;}
       </div>
     </label>
     <label class="field">
-      <span class="flabel">부서</span>
-      <div class="selwrap">
-        <select id="deptSel" aria-label="부서 필터"></select>
-        <svg class="glyph chev" aria-hidden="true"><use href="#glyph-chevron-down"></use></svg>
-      </div>
-    </label>
-    <label class="field full">
       <span class="flabel">내 팀</span>
       <div class="selwrap">
         <select id="empDeptSel" aria-label="이름 고를 팀 선택"></select>
         <svg class="glyph chev" aria-hidden="true"><use href="#glyph-chevron-down"></use></svg>
       </div>
     </label>
-    <label class="field full">
+    <label class="field">
       <span class="flabel">내 이름</span>
       <div class="selwrap">
         <select id="empSel" aria-label="내 이름 선택"></select>
@@ -1034,7 +1031,7 @@ button.badge.fbtn::after{content:"›"; font-weight:900; opacity:.75;}
     empId: lsGet('pref.emp') || '',
     empName: lsGet('pref.empname') || '',
     empDept: lsGet('pref.empDept') || '',
-    dept: lsGet('pref.dept') || 'ALL',
+    dept: 'ALL',
     pickedFilter: null,
     rosterMode: 'all',
     expDepts: {},
@@ -1051,7 +1048,6 @@ button.badge.fbtn::after{content:"›"; font-weight:900; opacity:.75;}
   var detail = document.getElementById('detail');
   var sub = document.getElementById('sub');
   var tabSel = document.getElementById('tabSel');
-  var deptSel = document.getElementById('deptSel');
   var empDeptSel = document.getElementById('empDeptSel');
   var empSel = document.getElementById('empSel');
   var refreshBtn = document.getElementById('refreshBtn');
@@ -1132,18 +1128,6 @@ button.badge.fbtn::after{content:"›"; font-weight:900; opacity:.75;}
       html += '<option value="' + esc(t.gid) + '"' + (t.gid === d.gid ? ' selected' : '') + '>' + esc(t.short || t.name) + '</option>';
     });
     tabSel.innerHTML = html;
-  }
-
-  function renderDeptSel(){
-    var d = state.data;
-    if(!d) return;
-    var counts = {};
-    d.staff.forEach(function(s){ counts[s.dept] = (counts[s.dept] || 0) + 1; });
-    var html = '<option value="ALL"' + (state.dept === 'ALL' ? ' selected' : '') + '>전체 (' + d.staff.length + '명)</option>';
-    (d.depts || []).forEach(function(dep){
-      html += '<option value="' + esc(dep) + '"' + (state.dept === dep ? ' selected' : '') + '>' + esc(dep) + ' (' + (counts[dep] || 0) + '명)</option>';
-    });
-    deptSel.innerHTML = html;
   }
 
   function renderEmpSel(){
@@ -1869,7 +1853,6 @@ button.badge.fbtn::after{content:"›"; font-weight:900; opacity:.75;}
   function renderAll(){
     renderSub();
     renderTabSel();
-    renderDeptSel();
     renderEmpSel();
     renderCal();
     renderDetail();
@@ -1954,14 +1937,6 @@ button.badge.fbtn::after{content:"›"; font-weight:900; opacity:.75;}
   tabSel.addEventListener('change', function(){
     state.day = null;
     loadGid(tabSel.value, {});
-  });
-
-  deptSel.addEventListener('change', function(){
-    state.dept = deptSel.value;
-    state.pickedFilter = null;
-    try{ localStorage.setItem('pref.dept', state.dept); }catch(e){}
-    renderCal();
-    renderDetail();
   });
 
   empDeptSel.addEventListener('change', function(){
@@ -2071,6 +2046,7 @@ button.badge.fbtn::after{content:"›"; font-weight:900; opacity:.75;}
   (function start(){
     var savedGid = null;
     try{ savedGid = localStorage.getItem('pref.gid'); }catch(e){}
+    try{ localStorage.removeItem('pref.dept'); }catch(e){}
     var gid = (savedGid && findTabByGid(savedGid)) ? savedGid : defaultGid();
     if(!gid){
       setStatus('근무스케줄 탭을 찾지 못했어요. 새로고침을 눌러 주세요.', true);
