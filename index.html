@@ -1678,7 +1678,8 @@ button.badge.fbtn::after{content:"›"; font-weight:900; opacity:.75;}
     function isWorkRow(s){
       var code = (s.days[state.day-1] || '').trim();
       if(!code) return false;
-      return cat(code, s.dept) !== 'rest';
+      var cls = cat(code, s.dept);
+      return cls !== 'rest' && cls !== 'trip';
     }
     function isRestRow(s){
       var code = (s.days[state.day-1] || '').trim();
